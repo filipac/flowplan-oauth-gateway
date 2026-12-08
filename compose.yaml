@@ -11,6 +11,8 @@ services:
       - "127.0.0.1:${GATEWAY_PORT:-3100}:8000"
     volumes:
       - storage:/app/storage
+      # Optional instructions for MCP clients; set MCP_INSTRUCTIONS_FILE=/app/instructions/<file>.
+      - ./instructions:/app/instructions:ro
     networks:
       - default
       - flowplan

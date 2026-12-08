@@ -1,12 +1,14 @@
 //! `/mcp`: check the access token, then stream the request to FlowPlan as the grant's user.
 
+use laravel::axum::body::{Body, HttpBody, to_bytes};
 use laravel::axum::extract::Request as RawRequest;
 use laravel::config::Section;
-use laravel::http::{Json, Request, Response, StatusCode, header};
+use laravel::http::{Json, Method, Request, Response, StatusCode, header};
 use serde_json::json;
 
 use crate::config::Gateway;
 use crate::flowplan::{self, Forwarded};
+use crate::instructions;
 use crate::oauth::store::{self, Grant};
 use crate::oauth::{OAuthError, Urls, now};
 
@@ -28,6 +30,30 @@ pub async fn handle(gateway: Section<Gateway>, raw: RawRequest) -> Response {
 
     let client_ip = request.ip().to_string();
     let (parts, body) = request.into_http().into_parts();
+
+    // Only an `initialize` request is rewritten, and only when it is small enough to inspect;
+    // everything else streams through untouched.
+    let extra = instructions::load(&gateway).await;
+    let inspect = extra.is_some()
+        && parts.method == Method::POST
+        && body
+            .size_hint()
+            .upper()
+            .is_some_and(|size| size <= instructions::MAX_MESSAGE_BYTES as u64);
+    let (body, initialize) = if inspect {
+        match to_bytes(body, instructions::MAX_MESSAGE_BYTES).await {
+            Ok(bytes) => {
+                let initialize = instructions::is_initialize(&bytes);
+                (Body::from(bytes), initialize)
+            }
+            Err(_) => {
+                return Response::new(Json(json!({ "error": "invalid_request" }))).with_status(StatusCode::BAD_REQUEST);
+            }
+        }
+    } else {
+        (body, false)
+    };
+
     let forwarded = flowplan::forward(
         &gateway,
         &flowplan_token,
@@ -39,7 +65,10 @@ pub async fn handle(gateway: Section<Gateway>, raw: RawRequest) -> Response {
     )
     .await;
     match forwarded {
-        Ok(Forwarded::Response(response)) => Response::from_http(response),
+        Ok(Forwarded::Response(response)) => match extra.as_deref() {
+            Some(extra) if initialize => Response::from_http(instructions::prepend(response, extra).await),
+            _ => Response::from_http(response),
+        },
         Ok(Forwarded::Unauthorized) => {
             // The FlowPlan token was deleted in FlowPlan: end this grant so the client signs in again.
             if let Err(error) = store::revoke_grant(&grant.id).await {

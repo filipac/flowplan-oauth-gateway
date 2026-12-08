@@ -296,3 +296,34 @@ async fn credentials_are_not_stored_in_plain_text(app: Application) {
         .unwrap();
     assert!(plain.is_empty());
 }
+
+#[laravel::test(app = gateway_with_instructions)]
+async fn initialize_puts_the_gateway_instructions_first(app: Application) {
+    let (_, tokens) = connect(&app).await;
+    let response = initialize(&app, tokens["access_token"].as_str().unwrap()).await;
+    response.assert_ok().assert_header("mcp-session-id", "flowplan-session");
+    assert_eq!(
+        response.json()["result"]["instructions"],
+        format!("{GATEWAY_INSTRUCTIONS}\n\n{FLOWPLAN_INSTRUCTIONS}")
+    );
+}
+
+#[laravel::test(app = gateway_with_instructions)]
+async fn other_mcp_messages_are_not_rewritten(app: Application) {
+    let (_, tokens) = connect(&app).await;
+    let echo = call_mcp(&app, tokens["access_token"].as_str().unwrap())
+        .await
+        .assert_ok()
+        .json();
+    assert!(echo["body"].as_str().unwrap().contains("tools/list"));
+    assert!(echo.get("result").is_none());
+}
+
+#[laravel::test(app = gateway)]
+async fn without_an_instructions_file_flowplans_instructions_pass_through(app: Application) {
+    let (_, tokens) = connect(&app).await;
+    initialize(&app, tokens["access_token"].as_str().unwrap())
+        .await
+        .assert_ok()
+        .assert_json_path("result.instructions", FLOWPLAN_INSTRUCTIONS);
+}

@@ -15,6 +15,10 @@ pub struct Gateway {
 
     #[env("TRUSTED_PROXIES", separator = ",")]
     pub trusted_proxies: Vec<String>,
+
+    /// A text file whose contents go in front of FlowPlan's MCP server instructions.
+    #[env("MCP_INSTRUCTIONS_FILE")]
+    pub instructions_file: Option<String>,
 }
 
 impl Gateway {

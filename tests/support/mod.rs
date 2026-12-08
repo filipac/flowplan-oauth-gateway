@@ -17,12 +17,46 @@ pub const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 pub const RESOURCE: &str = "https://gateway.test/mcp";
 pub const ISSUER: &str = "https://gateway.test";
 
+pub const FLOWPLAN_INSTRUCTIONS: &str = "FlowPlan's own instructions.";
+pub const GATEWAY_INSTRUCTIONS: &str = "Look up shared memories first.";
+
 /// The application, talking to the fake FlowPlan.
 pub fn gateway() -> Application {
     app::testing::configure()
         .with_env("FLOWPLAN_MCP_URL", flowplan_url())
         .with_env("FLOWPLAN_HOST", "flowplan.test")
         .create()
+}
+
+/// The application with an instructions file for MCP clients.
+pub fn gateway_with_instructions() -> Application {
+    static FILE: OnceLock<String> = OnceLock::new();
+    let path = FILE.get_or_init(|| {
+        let path = std::env::temp_dir().join(format!("gateway-instructions-{}.md", std::process::id()));
+        std::fs::write(&path, format!("{GATEWAY_INSTRUCTIONS}\n")).unwrap();
+        path.to_string_lossy().into_owned()
+    });
+    app::testing::configure()
+        .with_env("FLOWPLAN_MCP_URL", flowplan_url())
+        .with_env("FLOWPLAN_HOST", "flowplan.test")
+        .with_env("MCP_INSTRUCTIONS_FILE", path.as_str())
+        .create()
+}
+
+pub async fn initialize(app: &Application, access_token: &str) -> TestResponse {
+    app.post("/mcp")
+        .token(access_token)
+        .json(json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": { "name": "test", "version": "1" },
+            },
+        }))
+        .await
 }
 
 pub fn challenge(verifier: &str) -> String {
@@ -174,7 +208,21 @@ async fn answer(mut stream: TcpStream) {
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.clone())
     };
-    let (status, extra, payload) = if header("authorization").as_deref() == Some(&format!("Bearer {FLOWPLAN_TOKEN}")) {
+    let authorized = header("authorization").as_deref() == Some(&format!("Bearer {FLOWPLAN_TOKEN}"));
+    let initialize = String::from_utf8_lossy(&body).contains(r#""method":"initialize""#);
+    let (status, extra, payload) = if authorized && initialize {
+        let result = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "flowplan", "version": "test" },
+                "instructions": FLOWPLAN_INSTRUCTIONS,
+            },
+        });
+        ("200 OK", "Mcp-Session-Id: flowplan-session\r\n", result.to_string())
+    } else if authorized {
         let echo = json!({
             "request": request_line,
             "authorization": header("authorization"),

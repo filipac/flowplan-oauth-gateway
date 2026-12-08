@@ -63,6 +63,10 @@ location / {
 
 Then, in ChatGPT, add an MCP server with the URL `https://your-gateway.example.com/mcp` and OAuth authentication; dynamic client registration fills in the rest.
 
+## Instructions for MCP clients
+
+MCP clients such as ChatGPT read the server's `instructions` alongside its tools. Set `MCP_INSTRUCTIONS_FILE` to a text file and the gateway puts its contents in front of FlowPlan's own instructions in every `initialize` response, for example to describe how you organise your workspace. With Docker, put the file in `./instructions/` (git-ignored) and point the variable at `/app/instructions/<file>`. The file is read on every `initialize`, so edits apply to new connections without a restart. Keep the most important guidance in the first 512 characters. See `instructions/example.md`.
+
 ## Development
 
 ```sh
