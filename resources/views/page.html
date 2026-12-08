@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{ title }}</title>
+<style>
+:root{--bg:#f6f5f2;--card:#fff;--fg:#1d1d1b;--muted:#6b6a66;--line:#e2e0da;--accent:#2f6f4f;--on-accent:#fff;--err:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#1f1f1d;--fg:#ecebe7;--muted:#a3a29d;--line:#3a3a36;--accent:#7cc39b;--on-accent:#10231a;--err:#f2b8b5}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{width:100%;max-width:440px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:28px}
+h1{font-size:20px;margin:0 0 12px}
+p{margin:0 0 14px;color:var(--muted)}
+strong{color:var(--fg)}
+label{display:block;font-weight:600;margin:18px 0 6px}
+input{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--fg);font:15px ui-monospace,SFMono-Regular,Menlo,monospace}
+input:focus{outline:2px solid var(--accent);outline-offset:1px}
+.hint{font-size:14px;margin-top:8px}
+.error{color:var(--err);margin-top:12px}
+.actions{display:flex;flex-direction:row-reverse;gap:10px;margin-top:20px}
+button{flex:1;padding:11px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--fg);font:600 15px system-ui,sans-serif;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+</style>
+</head>
+<body>
+<main>
+<h1>{{ title }}</h1>
+{% if consent %}
+<p><strong>{{ consent.client_name }}</strong> ({{ consent.redirect_host }}) wants to use your FlowPlan workspace through this gateway.</p>
+<form method="post" action="/authorize" autocomplete="off">
+<input type="hidden" name="request" value="{{ consent.request_id }}">
+<label for="token">FlowPlan API token</label>
+<input id="token" name="token" type="password" placeholder="fp_…" autocomplete="off" spellcheck="false" autofocus>
+<p class="hint">Use a token made just for this app, so you can revoke it on its own in FlowPlan.</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<div class="actions">
+<button class="primary" type="submit" name="decision" value="allow">Allow</button>
+<button type="submit" name="decision" value="deny">Deny</button>
+</div>
+</form>
+{% else %}
+<p>{{ message }}</p>
+{% endif %}
+</main>
+</body>
+</html>

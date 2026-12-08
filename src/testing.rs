@@ -18,6 +18,8 @@ pub fn configure() -> ApplicationBuilder {
             ("CACHE_STORE", "memory"),
             ("DB_CONNECTION", "sqlite"),
             ("DATABASE_URL", "sqlite::memory:"),
+            // Nothing listens here; tests that reach FlowPlan point this at a fake server.
+            ("FLOWPLAN_MCP_URL", "http://127.0.0.1:9/api/mcp"),
             ("OTEL_SDK_DISABLED", "true"),
             ("QUEUE_CONNECTION", "sync"),
         ])

@@ -28,3 +28,6 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "net", "io-util", "macros"] }
