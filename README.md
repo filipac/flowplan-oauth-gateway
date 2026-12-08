@@ -1,34 +1,73 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# FlowPlan OAuth Gateway
 
-## About Laravel
+[FlowPlan](https://flowplan.org) exposes an MCP server that accepts static API tokens (`Authorization: Bearer fp_…`). Some MCP clients, ChatGPT on the web among them, only connect to MCP servers over OAuth. This gateway sits in front of FlowPlan and speaks OAuth 2.1 to those clients:
 
-Laravel for Rust is a full-stack web framework built for ambitious applications. We believe building software should be a productive, rewarding experience from day one. Laravel gives you everything you need out of the box by handling the foundational pieces of modern web development, such as:
+1. The client discovers the gateway (RFC 9728 protected resource metadata, RFC 8414 authorization server metadata) and registers itself (RFC 7591).
+2. You approve the connection on the gateway's consent page by pasting a FlowPlan API token. The gateway checks the token with FlowPlan.
+3. The client exchanges the code (PKCE S256) for an access token and a refresh token.
+4. Every MCP request to `/mcp` is streamed to FlowPlan with your FlowPlan token.
 
-- [Simple, fast routing engine](https://laravel.com/rust/docs/routing).
-- Modern frontends in React or Vue with [Inertia](https://laravel.com/rust/docs/inertia).
-- Expressive [request validation](https://laravel.com/rust/docs/validation).
-- Multiple back-ends for [session](https://laravel.com/rust/docs/session) and [cache](https://laravel.com/rust/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/rust/docs/models).
-- Database agnostic [schema migrations](https://laravel.com/rust/docs/migrations).
-- [Robust background job processing](https://laravel.com/rust/docs/queues).
-- [Concurrent task management](https://laravel.com/rust/docs/tasks).
-- [Durable, fault-tolerant workflows](https://laravel.com/rust/docs/workflows).
-- [Real-time event broadcasting](https://laravel.com/rust/docs/broadcasting).
+Built with [Laravel for Rust](https://laravel.com/rust).
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Security model
 
-## Learning Laravel
+- **FlowPlan tokens** are stored only encrypted with `APP_KEY`, one per connection. Deleting the token in FlowPlan ends the connection: refreshes fail and the next MCP request revokes the grant.
+- **Gateway tokens** (codes, access and refresh tokens, client secrets) are random 256-bit values stored only as SHA-256 digests. Access tokens last an hour; refresh tokens 90 days and rotate on every use.
+- **Replays revoke**: exchanging a code twice, or presenting a rotated refresh token, revokes the whole connection.
+- **Redirects** must use https on a host in `OAUTH_REDIRECT_HOSTS` (default `chatgpt.com`, `claude.ai`, `claude.com`) or http on localhost, and must match the registration exactly. Requests with an unknown client or redirect are never redirected.
+- **PKCE S256** is mandatory; authorization responses carry `iss` (RFC 9207).
+- **The consent page** cannot be framed or cached and sends no referrer.
+- **Rate limits** per client address: registration 20/hour, consent submissions 10/minute, token requests 60/minute. Set `TRUSTED_PROXIES` so the real client address is used behind a proxy.
+- **Forwarding** passes only MCP headers (`Accept`, `Content-Type`, `Mcp-Session-Id`, `Mcp-Protocol-Version`, `Last-Event-ID`); the client's own credentials and cookies never reach FlowPlan.
 
-Laravel for Rust has extensive and thorough [documentation](https://laravel.com/rust/docs), making it a breeze to get started with the framework. If you're new to Laravel for Rust, start with the [installation guide](https://laravel.com/rust/docs/installation).
+## Configuration
 
-## Code of Conduct
+Copy `.env.example` to `.env`. In production set at least:
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+| Variable | Value |
+| --- | --- |
+| `APP_KEY` | `base64:` and 32 random bytes: `echo "base64:$(openssl rand -base64 32)"` |
+| `APP_URL` | The gateway's public https URL; it is also the OAuth issuer. Clients connect to `APP_URL/mcp`. |
+| `FLOWPLAN_MCP_URL` | FlowPlan's MCP endpoint, e.g. `http://flowplan:3000/api/mcp` on FlowPlan's Docker network |
+| `FLOWPLAN_HOST` | FlowPlan's public host name, sent as `Host` when `FLOWPLAN_MCP_URL` is internal |
+| `TRUSTED_PROXIES` | The reverse proxy's address or network, e.g. `172.16.0.0/12` for Docker's bridge networks |
 
-## Security Vulnerabilities
+Keep `APP_KEY` stable: changing it makes stored FlowPlan tokens unreadable, so every client has to connect again.
 
-Please review [our security policy](https://github.com/laravel/rust/security/policy) on how to report security vulnerabilities.
+## Deployment
 
-## License
+With FlowPlan running from its Docker Compose file on the same host:
 
-Laravel for Rust is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+```sh
+git clone https://github.com/filipac/flowplan-oauth-gateway.git && cd flowplan-oauth-gateway
+cp .env.example .env   # then edit it
+docker compose up -d --build
+```
+
+The gateway listens on `127.0.0.1:3100`. Put a TLS-terminating reverse proxy in front of it that passes `Host`, sets `X-Forwarded-For` and `X-Forwarded-Proto`, and does not buffer responses (MCP uses server-sent events). For nginx:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3100;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_read_timeout 600s;
+    client_max_body_size 100m;
+}
+```
+
+Then, in ChatGPT, add an MCP server with the URL `https://your-gateway.example.com/mcp` and OAuth authentication; dynamic client registration fills in the rest.
+
+## Development
+
+```sh
+cp .env.example .env && cargo run -- key:generate
+cargo run -- migrate
+cargo run            # http://127.0.0.1:8000
+cargo test           # feature tests run against a fake FlowPlan
+```

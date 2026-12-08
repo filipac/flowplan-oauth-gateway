@@ -1,0 +1,25 @@
+# The gateway next to a FlowPlan Docker Compose install on the same host.
+# Put the configuration in .env (see .env.example), then: docker compose up -d --build
+services:
+  gateway:
+    build: .
+    image: flowplan-oauth-gateway
+    restart: unless-stopped
+    env_file: .env
+    # Only the local reverse proxy (nginx, Caddy …) reaches the gateway; it terminates TLS.
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-3100}:8000"
+    volumes:
+      - storage:/app/storage
+    networks:
+      - default
+      - flowplan
+
+networks:
+  # FlowPlan's Compose network, so FLOWPLAN_MCP_URL can be http://flowplan:3000/api/mcp.
+  flowplan:
+    external: true
+    name: ${FLOWPLAN_NETWORK:-flowplan_default}
+
+volumes:
+  storage:
